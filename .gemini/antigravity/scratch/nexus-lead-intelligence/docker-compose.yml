@@ -1,0 +1,21 @@
+services:
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    environment:
+      - NEXUS_ENV=production
+      - NEXUS_SECRET_KEY=${NEXUS_SECRET_KEY:-nexus-docker-dev-key}
+      - NEXUS_DATABASE_URL=sqlite:///./data/nexus.db
+    volumes:
+      - nexus_data:/app/data
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  nexus_data:
