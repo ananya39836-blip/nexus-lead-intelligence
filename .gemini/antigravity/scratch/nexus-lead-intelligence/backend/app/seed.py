@@ -138,81 +138,114 @@ def seed_demo_dataset(db: Session, reset: bool = False) -> dict:
     last_names = ["Morgan", "Chen", "Patel", "Kowalski", "Reyes", "Kim", "Okafor", "Lindqvist", "Gupta", "Walker", "Silva", "Bennett"]
 
     created_count = 0
-    for i in range(55):
+    for i in range(200):
         fn = first_names[i % len(first_names)]
         ln = last_names[(i * 3) % len(last_names)]
         comp = companies[i % len(companies)]
         domain = comp.lower().replace(" ", "").replace(".", "")[:12] + ".example.com"
         email = f"{fn.lower()}.{ln.lower()}.{i}@{domain}"
 
-        # Create realistic mix: high-priority, qualified, nurture, low-priority, incomplete, and 3 duplicates
-        if i in (50, 51, 52):
-            # Intentional duplicate suspects of lead 0, 1, 2
-            orig_fn = first_names[i - 50]
-            orig_ln = last_names[((i - 50) * 3) % len(last_names)]
-            orig_comp = companies[(i - 50) % len(companies)]
+        # Create realistic 200-lead mix: real buyers, spam (~35), job seekers (~35), partners (~20), duplicates (5)
+        if i in (190, 191, 192, 193, 194):
+            # Intentional duplicate suspects of leads 0..4
+            orig_fn = first_names[i - 190]
+            orig_ln = last_names[((i - 190) * 3) % len(last_names)]
+            orig_comp = companies[(i - 190) % len(companies)]
             orig_dom = orig_comp.lower().replace(" ", "").replace(".", "")[:12] + ".example.com"
-            email = f"{orig_fn.lower()}.{orig_ln.lower()}.{i - 50}@{orig_dom}"
+            email = f"{orig_fn.lower()}.{orig_ln.lower()}.{i - 190}@{orig_dom}"
 
-        tier = i % 5
-        if tier == 0:  # High Priority
-            budget = rng.choice([85000, 120000, 160000])
-            tl = "Immediate (30 days)"
-            title = rng.choice(["VP of Operations", "CTO", "Director of IT"])
-            req = f"Looking to deploy an enterprise AI lead automation hub across {comp} within 30 days."
-            phone = f"415-555-{1000 + i:04d}"
-        elif tier == 1:  # Qualified
-            budget = rng.choice([45000, 60000])
-            tl = "1-3 Months (Q1)"
-            title = "Head of Engineering"
-            req = "Evaluating workflow orchestration and CRM routing tools for our regional sales team."
-            phone = f"212-555-{2000 + i:04d}"
-        elif tier == 2:  # Nurture
-            budget = 20000
-            tl = "3-6 Months"
-            title = "Procurement Manager"
-            req = "Gathering vendor capabilities for upcoming fiscal planning."
-            phone = f"312-555-{3000 + i:04d}"
-        elif tier == 3:  # Low Priority / Incomplete
+        bucket = i % 10
+        if bucket == 8:  # ~20 Spam leads
             budget = 0
-            tl = "Exploratory (6+ months)"
-            title = ""
-            req = "General inquiry"
+            tl = ""
+            title = "Marketing Bot"
+            req = rng.choice([
+                "Buy cheap backlinks and SEO service for your website today!",
+                "Crypto giveaway winner! Click here to claim your loan offer.",
+                "Buy followers fast, casino promo link inside.",
+            ])
+            email = f"promo{i}@mailinator.com"
             phone = ""
-        else:  # Mixed
-            budget = rng.choice([30000, 75000, 10000])
-            tl = rng.choice(timelines)
-            title = rng.choice(titles)
-            req = "Interested in automated qualification scoring and follow-up drafts."
-            phone = f"650-555-{4000 + i:04d}"
+            src = "Website Form"
+        elif bucket == 9:  # ~20 Job-seeker leads
+            budget = 0
+            tl = ""
+            title = rng.choice(["Student", "Fresher", "Software Engineer Intern"])
+            req = rng.choice([
+                "I am looking for job / seeking internship opportunity. Attached CV and my resume.",
+                "Fresher graduate applying for software engineer intern job opening.",
+                "Please review my resume for any career opportunity or internship application.",
+            ])
+            phone = f"555-019-{i:04d}"
+            src = "Website Form"
+        elif bucket == 7:  # ~20 Partner / Referral leads
+            budget = rng.choice([60000, 95000])
+            tl = "1-3 Months (Q1)"
+            title = "Channel Director"
+            req = "Co-selling partnership and referral integration for enterprise clients."
+            phone = f"415-555-{1000 + i:04d}"
+            src = "Partner Referral"
+        else:
+            src = sources[i % len(sources)]
+            tier = i % 5
+            if tier == 0:  # High Priority Buyer
+                budget = rng.choice([85000, 120000, 160000])
+                tl = "Immediate (30 days)"
+                title = rng.choice(["VP of Operations", "CTO", "Director of IT"])
+                req = f"Looking to deploy an enterprise AI lead automation hub across {comp} within 30 days."
+                phone = f"415-555-{1000 + i:04d}"
+            elif tier == 1:  # Qualified Buyer
+                budget = rng.choice([45000, 60000])
+                tl = "1-3 Months (Q1)"
+                title = "Head of Engineering"
+                req = "Evaluating workflow orchestration and CRM routing tools for our regional sales team."
+                phone = f"212-555-{2000 + i:04d}"
+            elif tier == 2:  # Nurture Buyer
+                budget = 20000
+                tl = "3-6 Months"
+                title = "Procurement Manager"
+                req = "Gathering vendor capabilities for upcoming fiscal planning."
+                phone = f"312-555-{3000 + i:04d}"
+            elif tier == 3:  # Low Priority / Incomplete Buyer
+                budget = 0
+                tl = "Exploratory (6+ months)"
+                title = ""
+                req = "General inquiry"
+                phone = ""
+            else:  # Mixed Buyer
+                budget = rng.choice([30000, 75000, 10000])
+                tl = rng.choice(timelines)
+                title = rng.choice(titles)
+                req = "Interested in automated qualification scoring and follow-up drafts."
+                phone = f"650-555-{4000 + i:04d}"
 
         payload = {
             "full_name": f"{fn} {ln}",
             "email": email,
             "phone": phone,
-            "company_name": comp,
+            "company_name": comp if bucket not in (8, 9) else "",
             "job_title": title,
             "industry": industries[i % len(industries)],
-            "company_website": f"https://{domain}" if tier != 3 else "",
+            "company_website": f"https://{domain}" if bucket not in (8, 9) else "",
             "geography": geos[i % len(geos)],
-            "source_name": sources[i % len(sources)],
-            "campaign_id": f"CMP-2026-Q{(i % 4) + 1}" if tier != 3 else "",
-            "acquisition_channel": "Inbound" if i % 2 == 0 else "Partner",
+            "source_name": src,
+            "campaign_id": f"CMP-2026-Q{(i % 4) + 1}" if bucket not in (8, 9) else "",
+            "acquisition_channel": "Partner" if bucket == 7 else "Inbound",
             "business_requirement": req,
             "estimated_budget": budget,
             "purchase_timeline": tl,
-            "additional_info": "Synthetic demonstration record for NEXUS evaluation.",
+            "additional_info": "Synthetic demonstration record (200-lead Cehpoint benchmark).",
             "consent_status": True if i != 49 else False,
         }
 
         lead, _ = ingest_lead(db, payload, is_synthetic=True, actor="DEMO_SEEDER")
         score_lead(db, lead, actor="DEMO_SEEDER")
-        if lead.qualification_category in ("HIGH_PRIORITY", "QUALIFIED") and i not in (53, 54):
+        if lead.lead_type in ("BUYER", "PARTNER") and lead.qualification_category in ("HIGH_PRIORITY", "QUALIFIED") and i < 185:
             route_lead(db, lead, strategy="composite", assigned_by="DEMO_SEEDER")
-        trigger_follow_up_workflow(db, lead, trigger_event="DEMO_SEED", idempotency_key=f"seed:{lead.id}")
+        if i < 40:
+            trigger_follow_up_workflow(db, lead, trigger_event="DEMO_SEED", idempotency_key=f"seed:{lead.id}")
 
-        # Assign realistic sample lifecycle outcomes on older synthetic records
-        if i < 20:
+        if i < 30 and lead.lead_type in ("BUYER", "PARTNER"):
             lead.outcome_status = ["CONTACTED", "RESPONDED", "MEETING_SCHEDULED", "CONVERTED", "LOST"][i % 5]
             db.commit()
         created_count += 1

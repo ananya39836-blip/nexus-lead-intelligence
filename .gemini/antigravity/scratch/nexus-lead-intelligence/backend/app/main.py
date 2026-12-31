@@ -63,6 +63,7 @@ from app.services.agents import (
 from app.services.automation import (
     generate_communication_draft,
     handle_follow_up_outcome,
+    send_to_mail_catcher,
     trigger_follow_up_workflow,
 )
 from app.services.cognitive import (
@@ -146,6 +147,7 @@ def _serialize_lead(lead: Lead, reps_map: dict[int, str] | None = None) -> dict:
         "consent_status": lead.consent_status,
         "do_not_contact": lead.do_not_contact,
         "intake_status": lead.intake_status,
+        "lead_type": lead.lead_type,
         "qualification_category": lead.qualification_category,
         "qualification_score": lead.qualification_score,
         "priority_index": lead.priority_index,
@@ -214,6 +216,7 @@ def list_users(
 def list_leads(
     search: str = "",
     category: str = "",
+    lead_type: str = "",
     source: str = "",
     duplicates_only: bool = False,
     unassigned_only: bool = False,
@@ -229,6 +232,8 @@ def list_leads(
         q = q.filter((Lead.full_name.ilike(pat)) | (Lead.email.ilike(pat)) | (Lead.company_name.ilike(pat)) | (Lead.lead_uid.ilike(pat)))
     if category:
         q = q.filter(Lead.qualification_category == category)
+    if lead_type:
+        q = q.filter(Lead.lead_type == lead_type)
     if source:
         q = q.filter(Lead.source_name == source)
     if duplicates_only:
@@ -721,6 +726,88 @@ def approve_follow_up_draft(
     )
     db.commit()
     return {"task_id": task.id, "approval_status": task.approval_status}
+
+
+@app.post("/api/follow-ups/{task_id}/send-mail-catcher")
+def send_follow_up_to_mail_catcher(
+    task_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_min_role("SALES_REPRESENTATIVE")),
+):
+    task = db.query(FollowUpTask).filter(FollowUpTask.id == task_id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    try:
+        return send_to_mail_catcher(db, task, actor=current_user.username)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/mail-catcher")
+def list_mail_catcher_messages(db: Session = Depends(get_db), _user: User = Depends(get_current_user)):
+    tasks = (
+        db.query(FollowUpTask)
+        .filter(FollowUpTask.approval_status == "SENT_TO_MAIL_CATCHER")
+        .order_by(FollowUpTask.completed_at.desc())
+        .all()
+    )
+    leads = {l.id: l for l in db.query(Lead).all()}
+    return [
+        {
+            "task_id": t.id,
+            "lead_id": t.lead_id,
+            "to": leads[t.lead_id].email if t.lead_id in leads else "",
+            "lead_name": leads[t.lead_id].full_name if t.lead_id in leads else "",
+            "subject": t.subject,
+            "body": t.draft_content,
+            "sent_at": t.completed_at.isoformat() if t.completed_at else None,
+        }
+        for t in tasks
+    ]
+
+
+@app.post("/api/automation/executions/{exec_id}/retry")
+def retry_failed_execution(
+    exec_id: int,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_min_role("SALES_REPRESENTATIVE")),
+):
+    ex = db.query(AutomationExecution).filter(AutomationExecution.id == exec_id).first()
+    if not ex:
+        raise HTTPException(status_code=404, detail="Execution not found")
+    lead = db.query(Lead).filter(Lead.id == ex.lead_id).first() if ex.lead_id else None
+    ex.retry_count += 1
+    if lead:
+        try:
+            score_lead(db, lead, actor="RETRY_HANDLER")
+            ex.status = "COMPLETED"
+            ex.result_summary = f"Succeeded on retry #{ex.retry_count}"
+            ex.error_message = ""
+            db.commit()
+            return {"execution_id": ex.id, "status": "COMPLETED", "retry_count": ex.retry_count}
+        except RuntimeError as exc:
+            ex.error_message = str(exc)
+            db.commit()
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+    ex.status = "COMPLETED"
+    db.commit()
+    return {"execution_id": ex.id, "status": "COMPLETED", "retry_count": ex.retry_count}
+
+
+@app.post("/api/settings/model-outage")
+def toggle_model_outage(
+    enabled: bool,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_min_role("ADMINISTRATOR")),
+):
+    rec = db.query(SystemSetting).filter(SystemSetting.key == "simulate_model_outage").first()
+    val = "true" if enabled else "false"
+    if rec:
+        rec.value_json = val
+    else:
+        db.add(SystemSetting(key="simulate_model_outage", value_json=val))
+    db.commit()
+    return {"simulate_model_outage": enabled}
 
 
 @app.post("/api/follow-ups/{task_id}/outcome")

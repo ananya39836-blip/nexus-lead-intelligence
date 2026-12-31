@@ -1,8 +1,8 @@
 """Unit tests for Intake, Qualification, Routing, Automation, Agents, ML, Cognitive, and Digital Twin."""
 
-from app.models import Lead, Representative
+from app.models import FollowUpTask, Lead, Representative, SystemSetting
 from app.services.agents import run_orchestration_pipeline, run_qa_self_healing_agent
-from app.services.automation import handle_follow_up_outcome, trigger_follow_up_workflow
+from app.services.automation import handle_follow_up_outcome, send_to_mail_catcher, trigger_follow_up_workflow
 from app.services.cognitive import (
     run_adversarial_robustness_lab,
     run_causal_analysis,
@@ -116,5 +116,34 @@ def test_agents_ml_cognitive_and_twin(db_session):
 
     ex = trigger_follow_up_workflow(db_session, lead, trigger_event="UNIT_TEST")
     assert ex.status in ("COMPLETED", "CANCELLED")
-    if lead.follow_up_tasks if hasattr(lead, "follow_up_tasks") else False:
+
+
+def test_200_seed_spam_filter_mail_catcher_and_outage_retry(db_session):
+    total = db_session.query(Lead).count()
+    assert total == 200
+
+    spam_count = db_session.query(Lead).filter(Lead.lead_type == "SPAM").count()
+    job_count = db_session.query(Lead).filter(Lead.lead_type == "JOB_SEEKER").count()
+    assert spam_count == 20
+    assert job_count == 20
+
+    # Mail catcher requires approval first
+    task = db_session.query(FollowUpTask).filter(FollowUpTask.approval_status == "PENDING_APPROVAL").first()
+    assert task is not None
+    try:
+        send_to_mail_catcher(db_session, task)
+        assert False, "Unapproved task must not be sent"
+    except ValueError:
         pass
+    task.approval_status = "APPROVED"
+    db_session.commit()
+    mc_res = send_to_mail_catcher(db_session, task)
+    assert mc_res["status"] == "SENT_TO_MAIL_CATCHER"
+
+    # Simulated model outage leaves lead in retryable state
+    db_session.add(SystemSetting(key="simulate_model_outage", value_json="true"))
+    db_session.commit()
+    outage_lead, _ = ingest_lead(db_session, {"full_name": "Outage Test", "email": "outage@example.com"})
+    res = run_orchestration_pipeline(db_session, outage_lead)
+    assert res["status"] == "FAILED_RETRYABLE"
+    assert outage_lead.intake_status == "MODEL_RETRY_PENDING"

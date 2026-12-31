@@ -22,6 +22,36 @@ TARGET_INDUSTRIES = {
 
 SENIOR_TITLE_KEYWORDS = ("vp", "vice president", "chief", "cto", "cio", "ceo", "cfo", "director", "head", "founder", "owner")
 
+SPAM_KEYWORDS = (
+    "seo service", "buy followers", "crypto giveaway", "casino", "viagra", "cheap backlinks",
+    "unsubscribe", "winner", "click here", "lottery", "loan offer", "test spam", "asdf", "xxx",
+)
+
+JOB_SEEKER_KEYWORDS = (
+    "looking for job", "seeking internship", "fresher", "my resume", "attached cv", "job opening",
+    "career opportunity", "internship application", "hiring me", "software engineer intern", "apply for",
+)
+
+
+def classify_lead_type(lead: Lead) -> tuple[str, str]:
+    """Filter spam and job-seeker submissions from real buyers and partners."""
+    blob = " ".join([
+        lead.full_name or "",
+        lead.email or "",
+        lead.job_title or "",
+        lead.company_name or "",
+        lead.business_requirement or "",
+        lead.additional_info or "",
+    ]).lower()
+
+    if any(k in blob for k in SPAM_KEYWORDS) or ("@" in (lead.email or "") and any(d in lead.email.lower() for d in ("mailinator.com", "tempmail.", "spambox."))):
+        return "SPAM", "Filtered as SPAM (promotional/disposable indicator detected)."
+    if any(k in blob for k in JOB_SEEKER_KEYWORDS) or "student" in (lead.job_title or "").lower():
+        return "JOB_SEEKER", "Filtered as JOB_SEEKER (career/internship inquiry detected)."
+    if "partner" in (lead.source_name or "").lower() or "referral" in (lead.source_name or "").lower():
+        return "PARTNER", "Classified as PARTNER / referral inquiry."
+    return "BUYER", "Classified as legitimate BUYER inquiry."
+
 
 def get_scoring_config(db: Session) -> tuple[dict, dict, dict]:
     """Load scoring weights, category thresholds, and priority weights from SystemSetting."""
@@ -43,10 +73,62 @@ def get_scoring_config(db: Session) -> tuple[dict, dict, dict]:
 
 def score_lead(db: Session, lead: Lead, actor: str = "QUALIFICATION_ENGINE") -> QualificationResult:
     """Evaluate a lead across 5 dimensions, persist a versioned QualificationResult, and update Lead."""
+    # Check simulated model outage setting
+    outage_setting = db.query(SystemSetting).filter(SystemSetting.key == "simulate_model_outage").first()
+    if outage_setting and outage_setting.value_json.strip().lower() in ("true", "1", '"true"'):
+        raise RuntimeError("Model/LLM endpoint unavailable (simulated outage)")
+
+    lead_type, type_reason = classify_lead_type(lead)
+    lead.lead_type = lead_type
+
     weights, thresholds, priority_w = get_scoring_config(db)
     pos_factors: list[str] = []
     neg_factors: list[str] = []
     missing_info: list[str] = []
+
+    if lead_type in ("SPAM", "JOB_SEEKER"):
+        neg_factors.append(type_reason)
+        result = QualificationResult(
+            lead_id=lead.id,
+            version=(
+                (db.query(QualificationResult).filter(QualificationResult.lead_id == lead.id).order_by(QualificationResult.version.desc()).first().version + 1)
+                if db.query(QualificationResult).filter(QualificationResult.lead_id == lead.id).first()
+                else 1
+            ),
+            model_version=SCORING_MODEL_VERSION,
+            business_fit=5.0,
+            engagement_quality=10.0,
+            purchase_intent=0.0,
+            commercial_potential=0.0,
+            data_confidence=round(float(lead.data_quality_score or 40.0), 2),
+            final_score=5.0 if lead_type == "SPAM" else 12.0,
+            category="LOW_PRIORITY",
+            positive_factors_json=json.dumps([]),
+            negative_factors_json=json.dumps(neg_factors),
+            missing_info_json=json.dumps(["valid_commercial_intent"]),
+            explanation=f"{type_reason} Automatically filtered to LOW_PRIORITY.",
+            recommended_action="Keep in filtered review view; do not route to sales or send automated replies.",
+            is_synthetic=lead.is_synthetic,
+        )
+        db.add(result)
+        lead.qualification_score = result.final_score
+        lead.qualification_category = "LOW_PRIORITY"
+        lead.priority_index = result.final_score
+        lead.intake_status = "UNQUALIFIED"
+        db.add(
+            ActivityEvent(
+                lead_id=lead.id,
+                correlation_id=lead.correlation_id,
+                event_type="LEAD_FILTERED",
+                actor=actor,
+                source_subsystem="QUALIFICATION_ENGINE",
+                description=type_reason,
+            )
+        )
+        db.commit()
+        db.refresh(result)
+        db.refresh(lead)
+        return result
 
     # 1. Business Fit (0-100)
     bf = 30.0

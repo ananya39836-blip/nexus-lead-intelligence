@@ -8,6 +8,7 @@ export const AutomationPage: React.FC = () => {
   const [tasks, setTasks] = useState<any[]>([]);
   const [workflows, setWorkflows] = useState<any[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [mailCatcher, setMailCatcher] = useState<any[]>([]);
   const [draftLeadId, setDraftLeadId] = useState<number>(1);
   const [objective, setObjective] = useState("Initial Outreach");
   const [tone, setTone] = useState("Professional");
@@ -17,14 +18,16 @@ export const AutomationPage: React.FC = () => {
 
   const load = async () => {
     try {
-      const [t, w, l] = await Promise.all([
+      const [t, w, l, mc] = await Promise.all([
         apiFetch<any[]>("/api/follow-ups"),
         apiFetch<any[]>("/api/workflows"),
         apiFetch<{ items: Lead[] }>("/api/leads?limit=30"),
+        apiFetch<any[]>("/api/mail-catcher"),
       ]);
       setTasks(t);
       setWorkflows(w);
       setLeads(l.items);
+      setMailCatcher(mc);
       if (l.items.length > 0) setDraftLeadId(l.items[0].id);
     } catch (e: any) {
       setError(e.message);
@@ -51,7 +54,17 @@ export const AutomationPage: React.FC = () => {
   const approveTask = async (id: number) => {
     try {
       await apiFetch(`/api/follow-ups/${id}/approve`, { method: "POST" });
-      setMsg(`Draft #${id} approved (simulation mode).`);
+      setMsg(`Draft #${id} approved. Ready to send to local Mail Catcher.`);
+      load();
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  const sendMailCatcher = async (id: number) => {
+    try {
+      const res = await apiFetch<any>(`/api/follow-ups/${id}/send-mail-catcher`, { method: "POST" });
+      setMsg(`Reply sent to Mail Catcher for ${res.to} (smtp_delivered=${res.smtp_delivered}).`);
       load();
     } catch (e: any) {
       setError(e.message);
@@ -171,6 +184,11 @@ export const AutomationPage: React.FC = () => {
                           <Check className="h-3 w-3" /> Approve
                         </button>
                       )}
+                      {t.approval_status === "APPROVED" && (
+                        <button onClick={() => sendMailCatcher(t.id)} className="inline-flex items-center gap-1 rounded bg-cyan-500/20 px-2 py-1 text-[11px] text-cyan-300 hover:bg-cyan-500/30">
+                          <Send className="h-3 w-3" /> Send to Mail Catcher
+                        </button>
+                      )}
                       {t.status === "PENDING" && (
                         <>
                           <button onClick={() => recordOutcome(t.id, "POSITIVE_RESPONSE")} className="rounded bg-sky-500/20 px-2 py-1 text-[11px] text-sky-300">Positive</button>
@@ -184,6 +202,24 @@ export const AutomationPage: React.FC = () => {
               ))}
             </tbody>
           </table>
+        </div>
+      </Card>
+
+      <Card title="Local Mail Catcher Inbox" subtitle="Every approved reply sent to Mailpit / local mail catcher is logged here and in the lead's history">
+        <div className="max-h-64 space-y-2 overflow-y-auto text-xs">
+          {mailCatcher.length === 0 ? (
+            <p className="text-slate-500">No replies sent to the mail catcher yet. Approve a draft above and click Send to Mail Catcher.</p>
+          ) : (
+            mailCatcher.map((m) => (
+              <div key={m.task_id} className="rounded border border-[#1e2d4a] bg-[#070b14] p-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-cyan-300">{m.subject}</span>
+                  <span className="text-[11px] text-slate-400">To: {m.to}</span>
+                </div>
+                <pre className="mt-1 whitespace-pre-wrap font-sans text-[11px] text-slate-300">{m.body}</pre>
+              </div>
+            ))
+          )}
         </div>
       </Card>
     </div>

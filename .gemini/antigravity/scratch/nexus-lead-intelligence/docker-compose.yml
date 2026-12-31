@@ -1,4 +1,10 @@
 services:
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
   backend:
     build: ./backend
     ports:
@@ -7,8 +13,12 @@ services:
       - NEXUS_ENV=production
       - NEXUS_SECRET_KEY=${NEXUS_SECRET_KEY:-nexus-docker-dev-key}
       - NEXUS_DATABASE_URL=sqlite:///./data/nexus.db
+      - NEXUS_SMTP_HOST=mailpit
+      - NEXUS_SMTP_PORT=1025
     volumes:
       - nexus_data:/app/data
+    depends_on:
+      - mailpit
 
   frontend:
     build: ./frontend

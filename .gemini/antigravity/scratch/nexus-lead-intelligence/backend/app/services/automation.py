@@ -1,7 +1,10 @@
 """Module E: Event-Driven & Adaptive Follow-Up Automation + Communication Studio."""
 
 from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 import json
+import os
+import smtplib
 import time
 import uuid
 from sqlalchemy.orm import Session
@@ -318,3 +321,50 @@ def handle_follow_up_outcome(db: Session, task: FollowUpTask, outcome: str) -> d
     )
     db.commit()
     return {"task_id": task.id, "outcome": outcome_upper, "recommendation": recommendation}
+
+
+def send_to_mail_catcher(db: Session, task: FollowUpTask, actor: str = "SALES_REP") -> dict:
+    """Send an approved draft to the local SMTP mail catcher (e.g. Mailpit) and record history."""
+    if task.approval_status not in ("APPROVED", "SENT_TO_MAIL_CATCHER"):
+        raise ValueError("Draft must be approved by a human before sending to the mail catcher.")
+
+    lead = db.query(Lead).filter(Lead.id == task.lead_id).first()
+    if not lead:
+        raise ValueError("Lead not found")
+
+    smtp_host = os.getenv("NEXUS_SMTP_HOST", "")
+    smtp_port = int(os.getenv("NEXUS_SMTP_PORT", "1025"))
+    smtp_delivered = False
+
+    if smtp_host:
+        try:
+            msg = EmailMessage()
+            msg["Subject"] = task.subject or f"Follow-up for {lead.company_name}"
+            msg["From"] = os.getenv("NEXUS_SMTP_FROM", "sales@nexus.local")
+            msg["To"] = lead.email
+            msg.set_content(task.draft_content or "")
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=3) as server:
+                server.send_message(msg)
+            smtp_delivered = True
+        except OSError:
+            smtp_delivered = False
+
+    task.approval_status = "SENT_TO_MAIL_CATCHER"
+    task.status = "COMPLETED"
+    task.completed_at = datetime.now(timezone.utc)
+    if lead.outcome_status == "NEW":
+        lead.outcome_status = "CONTACTED"
+
+    db.add(
+        ActivityEvent(
+            lead_id=lead.id,
+            correlation_id=lead.correlation_id,
+            event_type="SENT_TO_MAIL_CATCHER",
+            actor=actor,
+            source_subsystem="MAIL_CATCHER",
+            description=f"Approved reply '{task.subject}' sent to local mail catcher (smtp_delivered={smtp_delivered}).",
+            payload_json=json.dumps({"task_id": task.id, "to": lead.email, "smtp_delivered": smtp_delivered}),
+        )
+    )
+    db.commit()
+    return {"task_id": task.id, "status": task.approval_status, "to": lead.email, "smtp_delivered": smtp_delivered}

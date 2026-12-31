@@ -11,6 +11,7 @@ export const LeadsPage: React.FC = () => {
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
+  const [leadType, setLeadType] = useState("");
   const [sortBy, setSortBy] = useState("priority_index");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -19,9 +20,10 @@ export const LeadsPage: React.FC = () => {
     try {
       setLoading(true);
       setError(null);
-      const q = new URLSearchParams({ sort_by: sortBy, limit: "100" });
+      const q = new URLSearchParams({ sort_by: sortBy, limit: "200" });
       if (search) q.set("search", search);
       if (category) q.set("category", category);
+      if (leadType) q.set("lead_type", leadType);
       const res = await apiFetch<{ total: number; items: Lead[] }>(`/api/leads?${q.toString()}`);
       setLeads(res.items);
       setTotal(res.total);
@@ -34,7 +36,7 @@ export const LeadsPage: React.FC = () => {
 
   useEffect(() => {
     load();
-  }, [category, sortBy]);
+  }, [category, leadType, sortBy]);
 
   return (
     <div className="space-y-5">
@@ -54,6 +56,17 @@ export const LeadsPage: React.FC = () => {
               className="rounded-lg border border-[#1e2d4a] bg-[#0d1424] py-1.5 pl-8 pr-3 text-xs text-slate-100 focus:border-sky-400 focus:outline-none"
             />
           </div>
+          <select
+            value={leadType}
+            onChange={(e) => setLeadType(e.target.value)}
+            className="rounded-lg border border-[#1e2d4a] bg-[#0d1424] px-3 py-1.5 text-xs text-slate-200"
+          >
+            <option value="">All Lead Types</option>
+            <option value="BUYER">BUYER</option>
+            <option value="PARTNER">PARTNER</option>
+            <option value="SPAM">SPAM</option>
+            <option value="JOB_SEEKER">JOB_SEEKER</option>
+          </select>
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value)}

@@ -103,6 +103,7 @@ class Lead(Base):
     do_not_contact = Column(Boolean, default=False, nullable=False)
 
     intake_status = Column(String(32), default="NEW", nullable=False, index=True)
+    lead_type = Column(String(32), default="BUYER", nullable=False, index=True)  # BUYER, SPAM, JOB_SEEKER, PARTNER
     qualification_category = Column(String(32), default="PENDING", nullable=False, index=True)
     qualification_score = Column(Float, default=0.0, nullable=False, index=True)
     priority_index = Column(Float, default=0.0, nullable=False, index=True)

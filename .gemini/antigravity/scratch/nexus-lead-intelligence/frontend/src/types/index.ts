@@ -27,6 +27,7 @@ export interface Lead {
   consent_status: boolean;
   do_not_contact: boolean;
   intake_status: string;
+  lead_type?: string;
   qualification_category: string;
   qualification_score: number;
   priority_index: number;

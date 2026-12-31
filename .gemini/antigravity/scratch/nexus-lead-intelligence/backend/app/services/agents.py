@@ -153,7 +153,45 @@ def run_orchestration_pipeline(
 
     # 2. Qualification Intelligence Agent
     t0 = time.perf_counter()
-    qual_result = score_lead(db, lead, actor="QualificationIntelligenceAgent")
+    try:
+        qual_result = score_lead(db, lead, actor="QualificationIntelligenceAgent")
+    except RuntimeError as exc:
+        err_msg = str(exc)
+        lead.intake_status = "MODEL_RETRY_PENDING"
+        db.add(
+            AutomationExecution(
+                lead_id=lead.id,
+                correlation_id=corr_id,
+                trigger_event="ORCHESTRATOR_PIPELINE",
+                idempotency_key=f"outage:{lead.id}:{int(time.time()*1000)}",
+                status="FAILED",
+                action_performed="QualificationIntelligenceAgent.score_lead",
+                result_summary="Paused in retryable state due to model outage.",
+                error_message=err_msg,
+                retry_count=0,
+                duration_ms=round((time.perf_counter() - t0) * 1000, 2),
+            )
+        )
+        _log_agent(
+            db,
+            "QualificationIntelligenceAgent",
+            lead.id,
+            corr_id,
+            "evaluate_qualification",
+            "FAILED",
+            {"lead_id": lead.id},
+            {"retryable": True},
+            confidence=0.0,
+            duration_ms=(time.perf_counter() - t0) * 1000,
+            error_message=err_msg,
+        )
+        return {
+            "lead_id": lead.id,
+            "correlation_id": corr_id,
+            "status": "FAILED_RETRYABLE",
+            "error": err_msg,
+            "steps": steps_executed,
+        }
     uncertainty_flag = len(missing_fields) >= 2 or lead.is_duplicate_suspect
     qual_out = {
         "score": qual_result.final_score,
