@@ -2,6 +2,12 @@
 
 **Installable Lead Intake, Qualification, Routing & Follow-Up Automation Hub**
 
+### Live Hosted Deployment
+- **Frontend (Vercel)**: https://nexus-lead-intelligence.vercel.app
+- **Backend API (Render)**: https://nexus-lead-intelligence-yz69.onrender.com
+- **API Health & Swagger Docs**: https://nexus-lead-intelligence-yz69.onrender.com/docs  
+  *(Note: The Render free-tier backend spins down after inactivity; the first request may take ~30–50 seconds to wake up.)*
+
 NEXUS filters spam and job-seeker noise, scores and explains real buyer inquiries, routes leads to matched sales representatives, gates every first-reply draft behind human approval before sending to a local mail catcher, and logs every automation step.
 
 ---
